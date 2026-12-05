@@ -54,6 +54,8 @@ run_mutant(Module, MutatedForms, TestSpec, Timeout, CompileOpts) ->
     end.
 
 -spec load_and_test(atom(), binary(), test_spec(), pos_integer()) -> verdict().
+load_and_test(Module, Binary, {ct, Suite}, Timeout) ->
+    verdict(run_ct(Suite, {Module, Binary}, Timeout));
 load_and_test(Module, Binary, TestSpec, Timeout) ->
     case save_module(Module) of
         {error, Reason} ->
@@ -61,20 +63,18 @@ load_and_test(Module, Binary, TestSpec, Timeout) ->
         Saved ->
             try
                 case load_mutant(Module, Binary) of
-                    ok ->
-                        case execute(TestSpec, Module, Timeout) of
-                            pass -> survived;
-                            fail -> killed;
-                            timeout -> timed_out;
-                            {error, Reason} -> {skipped, Reason}
-                        end;
-                    {error, Reason} ->
-                        {skipped, {load_failed, Reason}}
+                    ok -> verdict(execute(TestSpec, Module, Timeout));
+                    {error, Reason} -> {skipped, {load_failed, Reason}}
                 end
             after
                 restore_module(Module, Saved)
             end
     end.
+
+verdict(pass) -> survived;
+verdict(fail) -> killed;
+verdict(timeout) -> timed_out;
+verdict({error, Reason}) -> {skipped, Reason}.
 
 %% A mutation score is only meaningful if the suite passes unmutated. Without
 %% this, one pre-existing failing test makes every mutant read as killed and
@@ -158,20 +158,57 @@ execute(eunit, Module, Timeout) ->
 execute({eunit, Extra}, Module, Timeout) ->
     run_eunit(eunit_targets(Module, Extra), Timeout);
 execute({ct, Suite}, _Module, Timeout) ->
-    in_worker(
-        fun() ->
-            try ct:run_test([{suite, Suite}, {logopts, [no_src]}, {verbosity, 0}]) of
-                {_Ok, 0, {0, 0}} -> pass;
-                {error, Reason} -> {error, {ct_failed, Reason}};
-                _ -> fail
-            catch
-                _:_ -> fail
-            end
-        end,
-        Timeout
-    );
+    run_ct(Suite, none, Timeout);
 execute(Other, _Module, _Timeout) ->
     {error, {unknown_test_framework, Other}}.
+
+%% Common Test runs in a peer node. Killing a timed-out run in this VM also
+%% killed CT's own servers and left the cwd inside the run's log directory, so
+%% every later run failed to start. Stopping the peer leaves nothing behind.
+-spec run_ct(atom(), none | {module(), binary()}, pos_integer()) ->
+    pass | fail | timeout | {error, term()}.
+run_ct(Suite, Mutant, Timeout) ->
+    case peer:start(#{connection => standard_io}) of
+        {ok, Peer, _Node} ->
+            try
+                ok = peer:call(Peer, code, add_pathsa, [lists:reverse(code:get_path())]),
+                case load_in(Peer, Mutant) of
+                    ok -> ct_in(Peer, Suite, Timeout);
+                    {error, _} = Error -> Error
+                end
+            after
+                stop_peer(Peer)
+            end;
+        {error, Reason} ->
+            {error, {peer_not_started, Reason}}
+    end.
+
+load_in(_Peer, none) ->
+    ok;
+load_in(Peer, {Module, Binary}) ->
+    case peer:call(Peer, code, load_binary, [Module, "mutant", Binary]) of
+        {module, Module} -> ok;
+        {error, Reason} -> {error, {load_failed, Reason}}
+    end.
+
+ct_in(Peer, Suite, Timeout) ->
+    Opts = [{suite, Suite}, {logopts, [no_src]}, {verbosity, 0}],
+    try peer:call(Peer, ct, run_test, [Opts], Timeout) of
+        {_Ok, 0, {0, 0}} -> pass;
+        {error, Reason} -> {error, {ct_failed, Reason}};
+        _ -> fail
+    catch
+        exit:{timeout, _} -> timeout;
+        _:_ -> fail
+    end.
+
+%% A mutant that halts the node has already stopped it.
+stop_peer(Peer) ->
+    try peer:stop(Peer) of
+        ok -> ok
+    catch
+        exit:_ -> ok
+    end.
 
 run_eunit(Tests, Timeout) ->
     in_worker(fun() -> eunit_verdict(Tests) end, Timeout).
