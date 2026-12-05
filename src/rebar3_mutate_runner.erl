@@ -8,8 +8,11 @@
     load_and_test/4,
     run_baseline/3,
     has_tests/2,
-    contributes_tests/1
+    contributes_tests/1,
+    ct_verdict/1
 ]).
+
+-define(SETUP_TIMEOUT, 30000).
 
 -type test_spec() :: eunit | {eunit, [module()]} | {ct, atom()}.
 -type verdict() :: killed | survived | timed_out | {compile_error, term()} | {skipped, term()}.
@@ -54,6 +57,8 @@ run_mutant(Module, MutatedForms, TestSpec, Timeout, CompileOpts) ->
     end.
 
 -spec load_and_test(atom(), binary(), test_spec(), pos_integer()) -> verdict().
+load_and_test(Module, Binary, {ct, Suite}, Timeout) ->
+    verdict(run_ct(Suite, {Module, Binary}, Timeout));
 load_and_test(Module, Binary, TestSpec, Timeout) ->
     case save_module(Module) of
         {error, Reason} ->
@@ -61,20 +66,18 @@ load_and_test(Module, Binary, TestSpec, Timeout) ->
         Saved ->
             try
                 case load_mutant(Module, Binary) of
-                    ok ->
-                        case execute(TestSpec, Module, Timeout) of
-                            pass -> survived;
-                            fail -> killed;
-                            timeout -> timed_out;
-                            {error, Reason} -> {skipped, Reason}
-                        end;
-                    {error, Reason} ->
-                        {skipped, {load_failed, Reason}}
+                    ok -> verdict(execute(TestSpec, Module, Timeout));
+                    {error, Reason} -> {skipped, {load_failed, Reason}}
                 end
             after
                 restore_module(Module, Saved)
             end
     end.
+
+verdict(pass) -> survived;
+verdict(fail) -> killed;
+verdict(timeout) -> timed_out;
+verdict({error, Reason}) -> {skipped, Reason}.
 
 %% A mutation score is only meaningful if the suite passes unmutated. Without
 %% this, one pre-existing failing test makes every mutant read as killed and
@@ -158,20 +161,94 @@ execute(eunit, Module, Timeout) ->
 execute({eunit, Extra}, Module, Timeout) ->
     run_eunit(eunit_targets(Module, Extra), Timeout);
 execute({ct, Suite}, _Module, Timeout) ->
-    in_worker(
-        fun() ->
-            try ct:run_test([{suite, Suite}, {logopts, [no_src]}, {verbosity, 0}]) of
-                {_Ok, 0, {0, 0}} -> pass;
-                {error, Reason} -> {error, {ct_failed, Reason}};
-                _ -> fail
-            catch
-                _:_ -> fail
-            end
-        end,
-        Timeout
-    );
+    run_ct(Suite, none, Timeout);
 execute(Other, _Module, _Timeout) ->
     {error, {unknown_test_framework, Other}}.
+
+%% Common Test runs in a peer node. Killing a timed-out run in this VM also
+%% killed CT's own servers and left the cwd inside the run's log directory, so
+%% every later run failed to start. The node is stopped after every run.
+-spec run_ct(atom(), none | {module(), binary()}, pos_integer()) ->
+    pass | fail | timeout | {error, term()}.
+run_ct(Suite, Mutant, Timeout) ->
+    case start_peer() of
+        {ok, Peer} ->
+            try setup(Peer, Mutant) of
+                ok -> ct_in(Peer, Suite, Timeout);
+                {error, _} = Error -> Error
+            after
+                stop_peer(Peer)
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+%% The peer's stdout is its control channel and OTP sends its stderr down the
+%% same pipe, where a UTF-8 byte from a test reads as a control frame. stderr
+%% is discarded for the node and everything it starts. no_dot_erlang keeps the
+%% user's ~/.erlang out of the run, and erl comes from this VM's own release.
+start_peer() ->
+    Erl = filename:join([code:root_dir(), "bin", "erl"]),
+    Opts = #{
+        connection => standard_io,
+        exec => {"/bin/sh", ["-c", "exec \"$0\" \"$@\" 2>/dev/null", Erl]},
+        args => ["-boot", "no_dot_erlang"]
+    },
+    try peer:start(Opts) of
+        {ok, Peer, _Node} -> {ok, Peer};
+        {error, Reason} -> {error, {peer_not_started, Reason}}
+    catch
+        exit:Reason -> {error, {peer_not_started, Reason}}
+    end.
+
+setup(Peer, Mutant) ->
+    try
+        ok = peer:call(Peer, code, add_pathsa, [lists:reverse(code:get_path())], ?SETUP_TIMEOUT),
+        load_in(Peer, Mutant)
+    catch
+        Class:Reason -> {error, {peer_setup_failed, {Class, Reason}}}
+    end.
+
+load_in(_Peer, none) ->
+    ok;
+load_in(Peer, {Module, Binary}) ->
+    case peer:call(Peer, code, load_binary, [Module, "mutant", Binary], ?SETUP_TIMEOUT) of
+        {module, Module} -> ok;
+        {error, Reason} -> {error, {load_failed, Reason}}
+    end.
+
+%% The verdict is decided in the peer, so any exception here is the peer
+%% itself failing. Only a node that halted counts as a kill; a broken control
+%% channel says nothing about the mutant.
+ct_in(Peer, Suite, Timeout) ->
+    try
+        peer:call(Peer, ?MODULE, ct_verdict, [Suite], Timeout)
+    catch
+        exit:{timeout, _} -> timeout;
+        exit:{normal, {gen_server, call, _}} -> fail;
+        Class:Reason -> {error, {peer_failed, {Class, Reason}}}
+    end.
+
+-spec ct_verdict(atom()) -> pass | fail | {error, term()}.
+ct_verdict(Suite) ->
+    try ct:run_test([{suite, Suite}, {logopts, [no_src]}, {verbosity, 0}]) of
+        {_Ok, 0, {0, 0}} -> pass;
+        {error, Reason} -> {error, {ct_failed, Reason}};
+        _ -> fail
+    catch
+        _:_ -> fail
+    end.
+
+%% peer:stop/1 only closes the pipe, and a node still flushing output to a
+%% stalled port would wait in halt forever. Halting without a flush first
+%% ends it. A node a mutant halted is already gone.
+stop_peer(Peer) ->
+    try
+        ok = peer:cast(Peer, erlang, halt, [1, [{flush, false}]]),
+        peer:stop(Peer)
+    catch
+        exit:_ -> ok
+    end.
 
 run_eunit(Tests, Timeout) ->
     in_worker(fun() -> eunit_verdict(Tests) end, Timeout).
