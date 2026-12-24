@@ -1,4 +1,5 @@
 -module(rebar3_mutate_diff).
+-moduledoc false.
 
 -export([changed_lines/1, parse_diff/1, valid_ref/1, matches_path/2]).
 

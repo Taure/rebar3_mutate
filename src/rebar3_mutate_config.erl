@@ -1,4 +1,5 @@
 -module(rebar3_mutate_config).
+-moduledoc false.
 
 -export([parse/1]).
 
