@@ -1,213 +1,91 @@
 # rebar3_mutate
 
-<p align="center">
-  <a href="https://github.com/Taure/rebar3_mutate/actions/workflows/ci.yml"><img src="https://github.com/Taure/rebar3_mutate/actions/workflows/ci.yml/badge.svg" alt="Build Status"></a>
-  <a href="https://hex.pm/packages/rebar3_mutate"><img src="https://img.shields.io/hexpm/v/rebar3_mutate.svg" alt="Hex.pm"></a>
-  <a href="https://hexdocs.pm/rebar3_mutate/"><img src="https://img.shields.io/badge/docs-hexdocs-blue.svg" alt="Docs"></a>
-  <a href="https://erlef.org/slack-invite/erlanger"><img src="https://img.shields.io/badge/chat-Erlang%20Slack-4A154B.svg" alt="Slack"></a>
-</p>
+rebar3_mutate is a mutation testing plugin for rebar3 that shows which code your tests run without checking.
 
-Mutation testing plugin for rebar3, the Erlang counterpart to PIT (Java), Stryker (JavaScript, .NET) and mutmut (Python). Systematically applies small code transformations (mutants) and runs your tests to verify they catch them.
+[![Hex.pm](https://img.shields.io/hexpm/v/rebar3_mutate.svg)](https://hex.pm/packages/rebar3_mutate)
+[![Docs](https://img.shields.io/badge/hex-docs-blue.svg)](https://hexdocs.pm/rebar3_mutate)
+[![CI](https://github.com/Taure/rebar3_mutate/actions/workflows/ci.yml/badge.svg)](https://github.com/Taure/rebar3_mutate/actions/workflows/ci.yml)
+[![License](https://img.shields.io/hexpm/l/rebar3_mutate.svg)](LICENSE)
 
-## Installation
+## What is rebar3_mutate?
 
-Add to `project_plugins` in your `rebar.config`:
-
-```erlang
-{project_plugins, [rebar3_mutate]}.
-```
-
-## Usage
-
-Run against all modules:
-
-```shell
-rebar3 mutate
-```
-
-Target specific modules:
-
-```shell
-rebar3 mutate -m my_module,my_other_module
-```
-
-Exclude modules:
-
-```shell
-rebar3 mutate -x generated_module,test_helper
-```
-
-Select specific operators:
-
-```shell
-rebar3 mutate -o op_arithmetic,op_boolean
-```
-
-Set a per-mutant timeout:
-
-```shell
-rebar3 mutate -t 10000
-```
-
-Use Common Test instead of EUnit:
-
-```shell
-rebar3 mutate -f ct
-```
-
-Each module runs `<module>_SUITE` by default. Override it with `--suite`:
-
-```shell
-rebar3 mutate -f ct --suite my_integration_SUITE
-```
-
-Enforce a minimum score in CI:
-
-```shell
-rebar3 mutate -s 80
-```
-
-Output JSON for CI integration:
-
-```shell
-rebar3 mutate --format json
-```
-
-Control parallelism:
-
-```shell
-rebar3 mutate -w 4
-```
-
-Only mutate lines changed since a base ref (fast enough to run on every PR):
-
-```shell
-rebar3 mutate --diff origin/main
-```
-
-## In CI
-
-[`Taure/erlang-ci`](https://github.com/Taure/erlang-ci) ships a ready-made action:
-
-```yaml
-- uses: Taure/erlang-ci/mutate@v2.1.1
-  with:
-    min-score: '80'
-    diff: 'true'
-    diff-base: 'origin/main'
-```
-
-## Options
-
-| Flag | Short | Description | Default |
-|------|-------|-------------|---------|
-| `--module` | `-m` | Target module(s), comma-separated | all |
-| `--exclude` | `-x` | Modules to exclude, comma-separated | none |
-| `--operators` | `-o` | Mutation operators to use, comma-separated | all |
-| `--timeout` | `-t` | Per-mutant timeout in milliseconds | 5000 |
-| `--test-framework` | `-f` | Test framework: `eunit` or `ct` | eunit |
-| `--suite` | | Common Test suite to run | `<module>_SUITE` |
-| `--min-score` | `-s` | Minimum mutation score (0-100), fail if below | none |
-| `--format` | | Output format: `console` or `json` | console |
-| `--workers` | `-w` | Workers used to compile mutants in parallel | scheduler count |
-| `--diff` | `-d` | Only mutate lines changed since a base ref (e.g. `origin/main`) | none |
-
-`--workers` parallelises mutant *compilation* only. Mutants are loaded and tested one at a time, because the code server holds at most two versions of a module.
-
-## Configuration
-
-Options that belong to the project rather than to one run go in a `mutate` section of `rebar.config`.
-
-### Extra EUnit test modules
-
-By default a module is scored against its own tests only: `<module>_tests` and any test functions it exports. A module whose behaviour is exercised by integration test modules then scores close to 0% although those suites kill its mutants. Map it to the test modules that count for it:
+It makes small changes to your code (mutants), such as `+` to `-` or `100`
+to `101`, and runs your tests against each one. A mutant the tests still pass
+on is a gap in the tests that line coverage does not show. It is the Erlang
+counterpart to PIT (Java), Stryker (JavaScript, .NET) and mutmut (Python).
 
 ```erlang
-{mutate, [
-    {eunit_tests, #{
-        kura_repo_worker => [kura_integration_assoc_tests],
-        kura_preloader => [kura_integration_assoc_tests, kura_sandbox_tests]
-    }}
-]}.
+discount(Total) when Total >= 100 -> Total - 10;
+discount(Total) -> Total.
 ```
 
-For a mapped module the baseline and every mutant run `eunit:test([Module | ExtraTestModules], [no_tty])`, so the module's own tests still count. Unmapped modules behave as before, apart from the repeatability check in [Baseline](#baseline). The mapping only applies with `-f eunit`; with `-f ct` it is ignored with a warning.
+Tested with `discount(150)` and `discount(50)`, the module has full line
+coverage. Mutation testing finds that nothing tests the boundary:
 
-The config is validated before anything runs. Each of these stops the run with an error rather than being skipped, so a green score always means the listed tests ran:
+```
+$ rebar3 mutate -s 80
+shop: 8 mutation points found
+SS......
+============================================================
+Module: shop (8 mutants: 6 killed, 2 survived, 0 timed out)
+Score:  75.0% (6 killed of 8 testable)
 
-- an unknown or repeated key
-- a non-atom module name, or a value that is not a non-empty list
-- a source or test module that is not on the code path
-- a test module listed twice for the same module
-- a module's own name or its own `<module>_tests`, which eunit already runs, or both `x` and `x_tests`
-- a test module that contributes no eunit tests (no exported `*_test/0` or `*_test_/0` in it or in its `_tests` module)
+Surviving mutants:
+  shop.erl:line 4 [op_constant] 100 -> 101
+  shop.erl:line 4 [op_constant] 100 -> 99
+============================================================
 
-Mutants are tested one at a time. The mapped suites must also be repeatable, each run cleaning up after itself; the plugin checks that (see [Baseline](#baseline)) and fails the module if not.
 
-## Mutation Operators
+Overall: 6/8 mutants killed (75.0%)
+Mutation score 75.0% is below minimum 80.0%
+```
 
-| Operator | Mutations |
-|----------|-----------|
-| `op_arithmetic` | `+` <-> `-`, `*` <-> `div`, `rem` -> `div` |
-| `op_relational` | `>` <-> `<`, `>=` <-> `=<`, `=:=` <-> `=/=`, `==` <-> `/=` |
-| `op_boolean` | `andalso` <-> `orelse`, `true` <-> `false` |
-| `op_return_value` | `ok` <-> `error` atoms and tuples |
-| `op_statement_delete` | Replace function calls with `ok` |
-| `op_constant` | Integer N -> N+1, N-1, 0 |
-| `op_negate_condition` | Wrap `andalso`/`orelse` with `not`, remove existing `not` |
-| `op_list` | `++` <-> `--`, `hd` <-> `tl` (including `erlang:hd/1` and `erlang:tl/1`) |
+## Quick start
 
-Only function bodies defined in the module's own source are mutated. Attributes carry no runtime behaviour, so mutating a `-spec` type atom or an `-export` arity produces a mutant that is either inert or a guaranteed compile error. Test functions (`*_test/0`, `*_test_/0`) and anything pulled in from an include are skipped for the same reason. The scaffolding of logger macro calls (`?LOG_*` and `?LOG` from `kernel/include/logger.hrl`) is skipped: the expansion's level, line and location constants and its `logger:allow/2` case are not something a test can observe. The arguments you pass are mutated as usual, so a call or expression inside a log report, or a level given as an expression, still produces mutants.
+1. Add the plugin to `rebar.config`:
 
-## Baseline
+   ```erlang
+   {project_plugins, [{rebar3_mutate, "~> 0.6"}]}.
+   ```
 
-Before mutating a module, the plugin runs its tests unmutated:
+2. Keep each module's EUnit tests in `<module>_tests`, or its Common Test
+   suite in `<module>_SUITE` and run with `-f ct`.
 
-- **green** -- proceed, and use the measured suite time to sanity-check `--timeout`
-- **red** -- fail the run; a mutation score computed against a failing suite is meaningless, because every mutant reads as killed
-- **not repeatable** -- the suite must pass twice before mutating and once more after the last mutant; if either run fails, the module fails the run like a red baseline. A suite that leaves state behind (a database row, a registered name, a started application) would otherwise fail every run after the first and make every mutant, even an unchanged one, read as killed. Every module's suite therefore runs N + 3 times for N mutants, mapped or not. A module with no mutation points (for example none in the `--diff` range) is not run at all
-- **no tests** -- skip the module and report it as skipped rather than scoring it 0%
+3. Run it, on everything or on what a branch changed:
 
-## Timeouts
+   ```shell
+   rebar3 mutate
+   rebar3 mutate --diff origin/main --min-score 80
+   ```
 
-A mutant whose tests run past `--timeout` is recorded as timed out, and its test run is stopped before the next mutant loads.
+## Why rebar3_mutate
 
-Each Common Test run, the baselines included, runs in a fresh peer node with this VM's code path and `erl`, and the mutant is loaded only there. The node is stopped after every run, so CT's own servers and working directory never reach the next run. State outside the node, such as database rows, files or a fixed port, can. The node starts with `-boot no_dot_erlang`, so `~/.erlang` is not read, and its stderr is discarded. A mutant that halts the node counts as killed. Starting the node adds about 150 ms per run.
+- **Diff mode** - `--diff origin/main` mutates only the lines a change
+  touched, fast enough for every pull request.
+- **Scores you can trust** - a red or non-repeatable baseline fails the run,
+  a module without tests is reported as skipped instead of 0%, and compile
+  errors are left out of the score.
+- **EUnit and Common Test** - each Common Test run gets a fresh peer node, and
+  EUnit runs are swept for leftover processes before the next mutant.
+- **Mutants worth reading** - only function bodies are mutated; specs,
+  exports, test functions, includes and logger macro scaffolding are skipped.
+- **A CI gate** - `--min-score` fails the build, `--format json` feeds other
+  tools, and [erlang-ci](https://github.com/Taure/erlang-ci) ships a ready-made
+  `mutate` action.
+- **Integration tests count** - map a module to the test modules that
+  exercise it, so it is scored against them as well as its own tests.
 
-Each EUnit run is given a group leader of its own, and every EUnit run its own EUnit server, so test processes and anything they spawn inherit that group leader, directly or through EUnit's per-test group leaders. When the run ends, the plugin kills every process started during the run whose group leader chain leads back to the run, or ends at a group leader that was started during the run and has since exited (EUnit stops a test's group leader when the test ends, leaving unlinked helpers pointing at it), and waits for them to exit. A test blocked in its own code (for example waiting on the database) is stopped before the next mutant's run. The sweep is best effort: a process in test or dependency code that keeps replacing itself with a new process can stay ahead of it. A process outside the run that is linked to a process the sweep kills, and does not trap exits, is taken down with it. Processes a test started under an application are not part of the run and are left alone, except that restoring the original module kills any process still running mutant code.
+## Documentation
 
-## Progress Indicator
+On [HexDocs](https://hexdocs.pm/rebar3_mutate):
 
-During execution, a per-mutant progress indicator is printed to stderr:
+- [Usage](guides/usage.md): every flag, `rebar.config` options and the CI action
+- [How it works](guides/how-it-works.md): operators, baseline, timeouts, scoring and known limitations
 
-- `.` -- killed
-- `S` -- survived
-- `T` -- timed out
-- `E` -- compile error
-- `-` -- skipped
+Requires OTP 27 or later. Release notes are on
+[GitHub Releases](https://github.com/Taure/rebar3_mutate/releases).
+Questions go to the [Erlang Slack](https://erlef.org/slack-invite/erlanger).
 
-## Interpreting Results
+## Licence
 
-The plugin reports:
-
-- **Killed** -- tests caught the mutation (good)
-- **Survived** -- tests did not catch the mutation (indicates a gap)
-- **Timed out** -- tests hung on the mutation
-- **Compile error** -- mutation produced invalid code
-- **Skipped** -- the mutant could not be evaluated, for example because it could not be loaded or the worker compiling it crashed (reason `{worker_crash, Reason}`)
-
-The **mutation score** is `killed / (killed + survived + timed out)`. Compile errors and skipped mutants never ran a test, so they are excluded from the denominator. This is the same number `--min-score` gates on.
-
-## Known Limitations
-
-The plugin cannot mutate itself. It swaps modules in the one code server it
-shares with the code under test, so a mutant of one of its own modules would
-replace code the run is executing; restoring the original then has to purge a
-version a live process is using, which kills that process. Its own modules are
-reported as skipped with the reason `self_mutation`.
-
-If your EUnit tests live outside the `<module>_tests.erl` convention (for example one central `myapp_tests.erl` for the whole app), the plugin cannot associate them with the module under test. Such modules are reported as skipped rather than scored, so the number stays honest, but they are not covered. Tracked in [#13](https://github.com/Taure/rebar3_mutate/issues/13); coverage-guided test selection is the fix. Colocated `<module>_tests.erl` files and Common Test suites are unaffected.
-
-## License
-
-MIT -- see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
