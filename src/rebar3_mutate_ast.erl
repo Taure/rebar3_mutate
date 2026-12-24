@@ -1,4 +1,5 @@
 -module(rebar3_mutate_ast).
+-moduledoc false.
 
 -export([
     parse_file/2,

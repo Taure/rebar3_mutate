@@ -1,4 +1,5 @@
 -module(rebar3_mutate_opts).
+-moduledoc false.
 
 -export([epp/2, compile/1]).
 

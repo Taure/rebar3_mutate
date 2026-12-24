@@ -1,4 +1,5 @@
 -module(rebar3_mutate_operators).
+-moduledoc false.
 
 -export([all/0, mutate_node/2]).
 

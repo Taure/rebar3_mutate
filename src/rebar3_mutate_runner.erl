@@ -1,4 +1,5 @@
 -module(rebar3_mutate_runner).
+-moduledoc false.
 
 -export([
     compile_mutant/2,

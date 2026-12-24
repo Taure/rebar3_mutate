@@ -1,4 +1,5 @@
 -module(rebar3_mutate_report).
+-moduledoc false.
 
 -export([format/2, format_json/2, count/1, total_count/1, score/1, testable/1]).
 

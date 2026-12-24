@@ -1,7 +1,11 @@
 -module(rebar3_mutate).
+-moduledoc """
+rebar3 plugin entry point. Registers the `mutate` provider.
+""".
 
 -export([init/1, own_module/1]).
 
+-doc false.
 init(State) ->
     rebar3_mutate_prv:init(State).
 
@@ -12,6 +16,7 @@ init(State) ->
 %% has to purge that old version, which kills the provider and takes the VM
 %% with it. Mutating the plugin with the plugin is not something a caller can
 %% opt into safely, so it is refused rather than configured around.
+-doc false.
 -spec own_module(atom()) -> boolean().
 own_module(Module) ->
     lists:member(Module, own_modules()).

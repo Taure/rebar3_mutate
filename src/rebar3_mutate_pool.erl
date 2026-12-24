@@ -1,4 +1,5 @@
 -module(rebar3_mutate_pool).
+-moduledoc false.
 
 -export([pmap/3]).
 

@@ -1,4 +1,8 @@
 -module(rebar3_mutate_prv).
+-moduledoc """
+The `rebar3 mutate` provider. Its flags and `rebar.config` options are in
+the Usage guide.
+""".
 
 -export([
     init/1,
@@ -17,6 +21,7 @@
 -define(DEFAULT_WORKERS, erlang:system_info(schedulers)).
 -define(BASELINE_TIMEOUT_FLOOR, 30000).
 
+-doc false.
 init(State) ->
     Provider = providers:create([
         {name, ?PROVIDER},
@@ -52,6 +57,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc false.
 do(State) ->
     try
         run(State, options(State))
@@ -60,6 +66,7 @@ do(State) ->
             {error, {?MODULE, Message}}
     end.
 
+-doc false.
 format_error(Reason) when is_list(Reason) ->
     Reason;
 format_error(Reason) ->
@@ -96,6 +103,7 @@ warn_ignored_mapping(Opts) ->
             ok
     end.
 
+-doc false.
 -spec mapping_ignored(#{framework := eunit | ct, eunit_tests := map(), atom() => term()}) ->
     boolean().
 mapping_ignored(#{framework := ct, eunit_tests := EunitTests}) -> map_size(EunitTests) > 0;
@@ -203,6 +211,7 @@ log_test_spec(_Module, _TestSpec) ->
 %% baseline therefore has to pass twice before mutating and once more after
 %% the last mutant, or the module's results are thrown away. With no mutation
 %% points there is nothing to protect, so the suite is not run at all.
+-doc false.
 -spec baseline_then_mutate(
     module(),
     rebar3_mutate_ast:forms(),
@@ -242,6 +251,7 @@ baseline_then_mutate(Module, Forms, File, TestSpec, AppOpts, #{timeout := Timeou
             end
     end.
 
+-doc false.
 -spec baseline_timeout(pos_integer()) -> pos_integer().
 baseline_timeout(Timeout) when Timeout * 4 > ?BASELINE_TIMEOUT_FLOOR ->
     Timeout * 4;
@@ -389,6 +399,7 @@ gate(State, Scored, [], #{min_score := Threshold, diff := DiffFilter}) ->
 %% nothing to gate. Outside diff mode, nothing to measure means the gate never
 %% ran: every module skipped for want of tests would otherwise satisfy any
 %% threshold and report success.
+-doc false.
 -spec gate_decision(rebar3_mutate_report:counts(), float() | undefined, term()) ->
     pass | {pass, iodata()} | {fail, iodata()}.
 gate_decision(_Counts, undefined, _DiffFilter) ->
@@ -491,6 +502,7 @@ parse_diff(BaseRef) ->
             throw({mutate_error, io_lib:format("Cannot diff against '~s': ~p", [BaseRef, Reason])})
     end.
 
+-doc false.
 -spec resolve_test_spec(module(), map()) ->
     {ok, rebar3_mutate_runner:test_spec()} | {error, term()}.
 resolve_test_spec(Module, #{framework := eunit, eunit_tests := EunitTests}) ->
